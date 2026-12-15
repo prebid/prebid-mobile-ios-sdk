@@ -15,9 +15,15 @@
 
 import UIKit
 
-@objc public protocol PBMUIApplicationProtocol: NSObjectProtocol {
+protocol PBMUIApplicationProtocol: NSObjectProtocol {
     var isStatusBarHidden: Bool { get }
-    var statusBarOrientation: UIInterfaceOrientation { get }
+
+    /// The orientation of the app's interface.
+    ///
+    /// Read from the window scene: `UIApplication.statusBarOrientation`, deprecated since
+    /// iOS 13, returns `.unknown` on iOS 27, which every `isPortrait` check read as landscape.
+    var pbmInterfaceOrientation: UIInterfaceOrientation { get }
+
     var statusBarFrame: CGRect { get }
 
     /// The window the SDK measures safe-area insets against.
@@ -29,7 +35,6 @@ import UIKit
     /// apps — the case that matters for an SDK rendering inside a host app's window.
     var pbmKeyWindow: UIWindow? { get }
 
-    @objc(openURL:options:completionHandler:)
     func open(_ url: URL,
               options: [UIApplication.OpenExternalURLOptionsKey: Any],
               completionHandler: ((Bool) -> Void)?)
@@ -37,10 +42,25 @@ import UIKit
 
 extension UIApplication: PBMUIApplicationProtocol {
 
-    public var pbmKeyWindow: UIWindow? {
+    var pbmKeyWindow: UIWindow? {
         connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }
             .last { $0.isKeyWindow }
+    }
+
+    var pbmInterfaceOrientation: UIInterfaceOrientation {
+        let scenes = connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = pbmKeyWindow?.windowScene
+            ?? scenes.first { $0.activationState == .foregroundActive }
+            ?? scenes.first
+
+        guard let scene else { return .unknown }
+
+        if #available(iOS 26.0, *) {
+            return scene.effectiveGeometry.interfaceOrientation
+        }
+        
+        return scene.interfaceOrientation
     }
 }

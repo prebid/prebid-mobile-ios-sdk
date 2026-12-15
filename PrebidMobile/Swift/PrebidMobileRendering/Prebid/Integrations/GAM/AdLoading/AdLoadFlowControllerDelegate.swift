@@ -15,16 +15,20 @@
 
 import Foundation
 
-@objc @_spi(PBMInternal) public protocol AdLoadFlowControllerDelegate: NSObjectProtocol, PBMSwiftMigrationHelper {
+protocol AdLoadFlowControllerDelegate: NSObjectProtocol {
 
     // Loading callbacks
-    @objc func adLoadFlowController(_ adLoadFlowController: AdLoadFlowController,
+    func adLoadFlowController(_ adLoadFlowController: AdLoadFlowController,
                                     failedWithError error: Error?)
 
     // Refresh controls hooks
-    @objc func adLoadFlowControllerWillSendBidRequest(_ adLoadFlowController: AdLoadFlowController)
-    @objc func adLoadFlowControllerWillRequestPrimaryAd(_ adLoadFlowController: AdLoadFlowController)
+    func adLoadFlowControllerWillSendBidRequest(_ adLoadFlowController: AdLoadFlowController)
+    func adLoadFlowControllerWillRequestPrimaryAd(_ adLoadFlowController: AdLoadFlowController)
 
-    // Hook to pause the flow between 'loading' states
-    @objc func adLoadFlowControllerShouldContinue(_ adLoadFlowController: AdLoadFlowController) -> Bool
+    /// Asked when an auto-refresh tick reaches the flow, through
+    /// `AdLoadFlowController.enqueueNextStepAttempt()`. Returning `false` refuses the tick.
+    ///
+    /// Not asked between the steps of a load in progress: once a load has started it runs
+    /// to completion, so the app always gets a success or failure callback for it.
+    func adLoadFlowControllerShouldContinue(_ adLoadFlowController: AdLoadFlowController) -> Bool
 }

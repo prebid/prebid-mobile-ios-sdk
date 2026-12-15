@@ -14,6 +14,7 @@
   */
 
 import Foundation
+import OMSDK_Prebidorg
 
 fileprivate let defaultTimeoutMillis = 2000
 
@@ -88,7 +89,7 @@ public class Prebid: NSObject {
     
     /// The version of the OM SDK.
     public var omsdkVersion: String {
-        Factory.OMSDKVersionProviderType.omSDKVersionString
+        OMIDPrebidorgSDK.versionString()
     }
     
     // MARK: - Public Properties (Prebid)
@@ -101,6 +102,10 @@ public class Prebid: NSObject {
     }
     
     /// Timeout for Prebid requests in milliseconds.
+    ///
+    /// The network timeout restarts whenever data arrives. A bid request that has not finished after
+    /// twice the request timeout plus one second (5 seconds with the default timeout) is reported
+    /// as timed out, even if its response is still arriving.
     public var timeoutMillis: Int {
         didSet {
             timeoutMillisDynamic = NSNumber(value: timeoutMillis)
@@ -143,6 +148,14 @@ public class Prebid: NSObject {
         get { LocationManager.shared.locationUpdatesEnabled }
         set { LocationManager.shared.locationUpdatesEnabled = newValue }
     }
+
+    /// If true, the SDK reads the location the system has already cached once while it starts
+    /// location updates, so a bid request made before the first update can still carry `device.geo`.
+    /// That read can block the main thread for seconds when the system holds no fix. Defaults to true.
+    ///
+    /// Set it to false at launch to skip the read and give up the early `device.geo` — before
+    /// `initializeSDK`, and before touching `locationUpdatesEnabled`, which starts the manager too.
+    public var readsCachedLocationOnStart = true
 
     /// If true, the sdk will add `includewinners` flag inside the targeting object described in [PBS Documentation](https://docs.prebid.org/prebid-server/endpoints/openrtb2/pbs-endpoint-auction.html#targeting)
     public var includeWinners = false
@@ -344,14 +357,66 @@ public class Prebid: NSObject {
         timeoutMillisDynamic = NSNumber(value: timeoutMillis)
     }
     
+    // MARK: - Plugins
+    
+    /// Registers `plugin` for `capability`:
+    ///
+    /// ```swift
+    /// Prebid.register(vendorRenderer, as: .renderer)
+    /// ```
+    ///
+    /// `plugin` must implement the capability's protocol, e.g. `PrebidMobilePluginRenderer` for `.renderer`.
+    /// Otherwise it is not registered and the SDK logs an error. A plugin whose identity equals a registered
+    /// one is ignored. To register one object for several capabilities, call this once for each.
+    ///
+    /// Register plugins during SDK setup. Registering or unregistering the same plugin from several threads
+    /// at once, or from inside the plugin's own callbacks, is not supported.
+    @objc(registerPlugin:as:)
+    public static func register(_ plugin: AnyObject, as capability: PluginCapability) {
+        capability.registry.add(plugin)
+    }
+    
+    /// Unregisters the plugin of `capability` whose identity equals `plugin`'s.
+    /// No-op if no such plugin is registered.
+    ///
+    /// Unregistering is best-effort: the SDK stops using the plugin for new work, but work that has already
+    /// started with it, or was already queued for it, can still reach it. Registering or unregistering the
+    /// same plugin from several threads at once, or from inside the plugin's own callbacks, is not supported.
+    @objc(unregisterPlugin:as:)
+    public static func unregister(_ plugin: AnyObject, as capability: PluginCapability) {
+        capability.registry.remove(plugin)
+    }
+    
+    /// Returns whether a plugin whose identity equals `plugin`'s is active for `capability`.
+    ///
+    /// A plugin is active once its registration completes. While its `register(_:as:)` call is still running,
+    /// e.g. while the plugin is inside its own `onRegister` callback, this returns `false` for it.
+    @objc(containsPlugin:as:)
+    public static func contains(_ plugin: AnyObject, as capability: PluginCapability) -> Bool {
+        capability.registry.contains(plugin)
+    }
+    
+    /// Registers a plugin renderer. A renderer whose name is already registered is ignored.
+    ///
+    /// - Warning: Deprecated, will be removed in 4.0. Use `register(_:as:)` with `.renderer` instead.
+    @available(*, deprecated, message: "This method is deprecated and will be removed in 4.0. Use `register(_:as:)` with `.renderer` instead.")
     public static func registerPluginRenderer(_ pluginRenderer: PrebidMobilePluginRenderer) {
-        PrebidMobilePluginRegister.shared.registerPlugin(pluginRenderer)
+        register(pluginRenderer, as: .renderer)
     }
     
+    /// Unregisters the plugin renderer with the same name as `pluginRenderer`.
+    ///
+    /// - Warning: Deprecated, will be removed in 4.0. Use `unregister(_:as:)` with `.renderer` instead.
+    @available(*, deprecated, message: "This method is deprecated and will be removed in 4.0. Use `unregister(_:as:)` with `.renderer` instead.")
     public static func unregisterPluginRenderer(_ pluginRenderer: PrebidMobilePluginRenderer) {
-        PrebidMobilePluginRegister.shared.unregisterPlugin(pluginRenderer)
+        unregister(pluginRenderer, as: .renderer)
     }
     
+    /// Returns whether this renderer instance is registered.
+    ///
+    /// - Warning: Deprecated, will be removed in 4.0. Use `contains(_:as:)` with `.renderer` instead.
+    ///   `contains(_:as:)` matches a renderer by name, while this method matches the instance.
+    @available(*, deprecated, message: "This method is deprecated and will be removed in 4.0. Use `contains(_:as:)` with `.renderer` instead. Note that `contains(_:as:)` matches a renderer by name, while this method matches the instance.")
     public static func containsPluginRenderer(_ pluginRenderer: PrebidMobilePluginRenderer) -> Bool {
         PrebidMobilePluginRegister.shared.containsPlugin(pluginRenderer)
     }

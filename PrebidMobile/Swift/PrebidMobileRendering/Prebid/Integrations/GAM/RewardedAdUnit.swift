@@ -80,7 +80,12 @@ public class RewardedAdUnit: NSObject, BaseInterstitialAdUnitProtocol {
         set { adUnitConfig.adConfiguration.videoControlsConfig.closeButtonPosition = newValue }
     }
     
-    /// A Boolean value indicating whether the video controls are muted.
+    /// Whether a video ad starts muted. Defaults to `false`.
+    ///
+    /// Read when each ad is loaded, so a change after loading applies to the next ad. Unmuting
+    /// with the sound button on screen does not change this setting. A server-side `ismuted` in
+    /// the bid response (`ext.prebid.passthrough[].adconfiguration`) overrides this value for that
+    /// ad only. Has no effect on HTML ads.
     public var isMuted: Bool {
         get { adUnitConfig.adConfiguration.videoControlsConfig.isMuted }
         set { adUnitConfig.adConfiguration.videoControlsConfig.isMuted = newValue }
@@ -92,9 +97,19 @@ public class RewardedAdUnit: NSObject, BaseInterstitialAdUnitProtocol {
         set { adUnitConfig.adConfiguration.videoControlsConfig.isSoundButtonVisible = newValue }
     }
 
+    /// Whether a video ad shows the remaining-time countdown. Defaults to `true`.
+    ///
+    /// Read when each ad is loaded, so a change after loading applies to the next ad. A server-side
+    /// `isvideoprogressindicatorvisible` in the bid response (`ext.prebid.passthrough[].adconfiguration`)
+    /// overrides this value for that ad only. Has no effect on HTML ads.
+    public var isVideoProgressIndicatorVisible: Bool {
+        get { adUnitConfig.adConfiguration.isVideoProgressIndicatorVisible }
+        set { adUnitConfig.adConfiguration.videoControlsConfig.isVideoProgressIndicatorVisibleOverride = newValue }
+    }
+
     // MARK: Internal Properties
     
-    // Note: exposed for tests
+    // The configuration the public properties read and write.
     var adUnitConfig: AdUnitConfig {
         baseAdUnit.adUnitConfig
     }
@@ -233,6 +248,10 @@ public class RewardedAdUnit: NSObject, BaseInterstitialAdUnitProtocol {
     
     func callDelegate_willPresentAd() {
         delegate?.rewardedAdWillPresentAd?(self)
+    }
+    
+    func callDelegate_didDisplayAd() {
+        delegate?.rewardedAdDidDisplayAd?(self)
     }
     
     func callDelegate_didDismissAd() {

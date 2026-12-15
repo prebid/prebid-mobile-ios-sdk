@@ -18,12 +18,11 @@ import CoreLocation
 
 extension CLLocationManager: LocationManagerProtocol {}
 
-@objc(PBMLocationManager) @objcMembers
-public class LocationManager: NSObject {
+class LocationManager: NSObject {
     
-    public static let shared = LocationManager()
+    static let shared = LocationManager()
     
-    public var locationUpdatesEnabled = true {
+    var locationUpdatesEnabled = true {
         didSet {
             if locationUpdatesEnabled {
                 startLocationUpdates()
@@ -34,21 +33,21 @@ public class LocationManager: NSObject {
         }
     }
     
-    public var coordinates: CLLocationCoordinate2D {
+    var coordinates: CLLocationCoordinate2D {
         guard let location else { return kCLLocationCoordinate2DInvalid }
         return coordinatesAreValid ? location.coordinate : kCLLocationCoordinate2DInvalid
     }
     
-    public var coordinatesAreValid: Bool {
+    var coordinatesAreValid: Bool {
         return location?.isValid ?? false
     }
     
-    public var horizontalAccuracy: CLLocationAccuracy {
+    var horizontalAccuracy: CLLocationAccuracy {
         guard let location else { return -1 }
         return coordinatesAreValid ? location.horizontalAccuracy : -1
     }
     
-    public var timestamp: Date? {
+    var timestamp: Date? {
         coordinatesAreValid ? location?.timestamp : nil;
     }
     
@@ -98,15 +97,21 @@ public class LocationManager: NSObject {
     
     private let queue = DispatchQueue(label: "PBMLocationManager", attributes: .concurrent)
     
-    override init() {
+    override convenience init() {
+        self.init(makeLocationManager: { CLLocationManager() })
+    }
+    
+    // Builds the location manager on the main queue, where `CLLocationManager` has to be built,
+    // and sets up with it there.
+    init(makeLocationManager: @escaping () -> LocationManagerProtocol) {
         super.init()
         
         DispatchQueue.main.async {
-            self.setup(with: CLLocationManager())
+            self.setup(with: makeLocationManager())
         }
     }
     
-    // NOTE: Used for tests only
+    // Uses the given location manager instead of the `CLLocationManager` that `shared` sets up.
     // `locationManager` should be initialized from main thread only.
     init(locationManager: LocationManagerProtocol) {
         super.init()
@@ -127,7 +132,7 @@ public class LocationManager: NSObject {
         )
     }
     
-    @objc func startLocationUpdates() {
+    func startLocationUpdates() {
         guard !isLocationUpdating else {
             return
         }
@@ -147,7 +152,7 @@ public class LocationManager: NSObject {
         }
     }
     
-    @objc func stopLocationUpdates() {
+    func stopLocationUpdates() {
         guard isLocationUpdating else {
             return
         }
@@ -167,9 +172,12 @@ public class LocationManager: NSObject {
         
         startLocationUpdates()
         
-        // CLLocationManager's `location` property may already contain location data upon
-        // initialization (for example, if the application uses significant location updates).
-        if let existingLocation = internalLocationManager?.location, existingLocation.isValid {
+        // `location` may already hold a fix (for example when the app uses significant location
+        // updates), but reading it can block the main thread, so both flags gate the read.
+        if Prebid.shared.readsCachedLocationOnStart,
+           locationUpdatesEnabled,
+           let existingLocation = internalLocationManager?.location,
+           existingLocation.isValid {
             location = existingLocation
         }
         
@@ -195,18 +203,18 @@ public class LocationManager: NSObject {
 // MARK: - CLLocationManagerDelegate
 extension LocationManager: CLLocationManagerDelegate {
     
-    public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let newLocation = locations.last
         if newLocation?.isValid == true {
             self.location = newLocation
         }
     }
     
-    public func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
         stopLocationUpdates()
     }
     
-    public func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
+    func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
         latestAuthorizationStatus = status
         
         if latestAuthorizationStatus.isAuthorized {

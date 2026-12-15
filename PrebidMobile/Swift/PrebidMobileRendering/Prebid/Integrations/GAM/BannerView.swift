@@ -97,6 +97,26 @@ public class BannerView:
         get { adUnitConfig.adPosition }
         set { adUnitConfig.adPosition = newValue }
     }
+    
+    /// Whether an outstream video creative starts muted. Defaults to `false`.
+    ///
+    /// Read when each ad is loaded, so the value also applies to auto-refreshed ads. The user can
+    /// still unmute the creative on screen; that does not change this setting. A server-side
+    /// `ismuted` in the bid response (`ext.prebid.passthrough[].adconfiguration`) overrides this
+    /// value for that ad only. Has no effect on HTML banners.
+    public var isMuted: Bool {
+        get { adUnitConfig.adConfiguration.videoControlsConfig.isMuted }
+        set { adUnitConfig.adConfiguration.videoControlsConfig.isMuted = newValue }
+    }
+    
+    /// Whether an outstream video creative shows a mute/unmute button. Defaults to `false`.
+    ///
+    /// Read when each video creative is created, so the value also applies to auto-refreshed
+    /// ads. Has no effect on HTML banners.
+    public var isSoundButtonVisible: Bool {
+        get { adUnitConfig.adConfiguration.videoControlsConfig.isSoundButtonVisible }
+        set { adUnitConfig.adConfiguration.videoControlsConfig.isSoundButtonVisible = newValue }
+    }
 
     public weak var delegate: BannerViewDelegate?
     public weak var videoPlaybackDelegate: BannerViewVideoPlaybackDelegate?
@@ -201,7 +221,9 @@ public class BannerView:
                 self?.mayRefreshNow ?? false
             },
             refreshBlock: { [weak self] in
-                self?.adLoadFlowController?.refresh()
+                // Checks `isRefreshStopped` on the ad load flow queue, so a tick that was
+                // already in flight when `stopRefresh()` was called does not start a load.
+                self?.adLoadFlowController?.enqueueNextStepAttempt()
             })
     }
     
@@ -246,10 +268,6 @@ public class BannerView:
         )
     }
     
-    deinit {
-        Prebid.shared.storedAuctionResponse = nil
-    }
-    
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -260,8 +278,12 @@ public class BannerView:
     }
     
     /// Sets the stored auction response.
+    ///
+    /// This writes the SDK-wide `Prebid.shared.storedAuctionResponse`, so it applies to every ad unit
+    /// and stays set after this banner is released. Set `Prebid.shared.storedAuctionResponse` to `nil`
+    /// to stop using it.
     /// - Parameter storedAuction: The stored auction response string.
-    public func setStoredAuctionResponse(storedAuction:String){
+    public func setStoredAuctionResponse(storedAuction: String) {
         Prebid.shared.storedAuctionResponse = storedAuction
     }
     
@@ -292,9 +314,15 @@ public class BannerView:
     }
     
     /// Stops the auto-refresh of the ad.
+    ///
+    /// A load that is already under way still finishes and still reports to the delegate.
+    /// Call `loadAd()` to load again, which also turns auto-refresh back on.
     public func stopRefresh() {
         adLoadFlowController?.enqueueGatedBlock { [weak self] in
             self?.isRefreshStopped = true
+            // A refresh scheduled for the ad on screen would otherwise still run,
+            // and starting that load clears `isRefreshStopped` again.
+            self?.autoRefreshManager?.cancelRefreshTimer()
         }
     }
     
@@ -489,35 +517,39 @@ public class BannerView:
     }
 }
 
-@_spi(PBMInternal)
 extension BannerView : AdLoadFlowControllerDelegate, BannerAdLoaderDelegate {
     // MARK: - AdLoadFlowControllerDelegate
     
-    public func adLoadFlowController(
+    func adLoadFlowController(
         _ adLoadFlowController: AdLoadFlowController,
         failedWithError error: Error?
     ) {
         reportLoadingFailed(with: error)
     }
     
-    public func adLoadFlowControllerWillSendBidRequest(_ adLoadFlowController: AdLoadFlowController) {
+    func adLoadFlowControllerWillSendBidRequest(_ adLoadFlowController: AdLoadFlowController) {
         isRefreshStopped = false
         autoRefreshManager?.cancelRefreshTimer()
     }
     
-    public func adLoadFlowControllerWillRequestPrimaryAd(_ adLoadFlowController: AdLoadFlowController) {
-        autoRefreshManager?.setupRefreshTimer()
+    func adLoadFlowControllerWillRequestPrimaryAd(_ adLoadFlowController: AdLoadFlowController) {
+        // `stopRefresh()` can land while the bid request is out. The load still finishes,
+        // but it must not arm the next refresh.
+        if !isRefreshStopped {
+            autoRefreshManager?.setupRefreshTimer()
+        }
         eventHandler?.interactionDelegate = self
     }
     
-    public func adLoadFlowControllerShouldContinue(_ adLoadFlowController: AdLoadFlowController) -> Bool {
+    /// Gates an auto-refresh tick only. A load already under way advances regardless, so
+    /// stopping refresh mid-load cannot leave the banner blank and silent.
+    func adLoadFlowControllerShouldContinue(_ adLoadFlowController: AdLoadFlowController) -> Bool {
         !isRefreshStopped
     }
     
     // MARK: - BannerAdLoaderDelegate
     
-    @_spi(PBMInternal)
-    public func bannerAdLoader(
+    func bannerAdLoader(
         _ bannerAdLoader: BannerAdLoader,
         loadedAdView adView: UIView,
         adSize: CGSize
@@ -526,31 +558,30 @@ extension BannerView : AdLoadFlowControllerDelegate, BannerAdLoaderDelegate {
         reportLoadingSuccess(with: adSize)
     }
     
-    public func bannerAdLoaderDidExpire(_ bannerAdLoader: BannerAdLoader) {
+    func bannerAdLoaderDidExpire(_ bannerAdLoader: BannerAdLoader) {
         reportAdExpired()
     }
 }
 
-@_spi(PBMInternal)
 extension BannerView: DisplayViewVideoPlaybackDelegate {
     
-    public func videoPlaybackDidPause() {
+    func videoPlaybackDidPause() {
         videoPlaybackDelegate?.videoPlaybackDidPause(self)
     }
     
-    public func videoPlaybackDidResume() {
+    func videoPlaybackDidResume() {
         videoPlaybackDelegate?.videoPlaybackDidResume(self)
     }
     
-    public func videoPlaybackWasMuted() {
+    func videoPlaybackWasMuted() {
         videoPlaybackDelegate?.videoPlaybackWasMuted(self)
     }
     
-    public func videoPlaybackWasUnmuted() {
+    func videoPlaybackWasUnmuted() {
         videoPlaybackDelegate?.videoPlaybackWasUnmuted(self)
     }
     
-    public func videoPlaybackDidComplete() {
+    func videoPlaybackDidComplete() {
         videoPlaybackDelegate?.videoPlaybackDidComplete(self)
     }
 }
